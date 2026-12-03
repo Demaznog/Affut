@@ -210,6 +210,17 @@ button:active{transform:scale(.965)}
 .docbody{flex:1;min-height:0;padding:0 10px 10px;display:flex}
 .docbody iframe{flex:1;width:100%;border:0;border-radius:14px;background:#fff}
 .docfoot button{flex:1}
+/* La zone ou un document est injecte le temps d'une impression. On ne
+   peut pas imprimer le cadre lui-meme : un iframe ne se pagine pas, un
+   document de quatre pages sortirait tronque a la premiere. Elle reste
+   invisible a l'ecran, de sorte que si le nettoyage echouait — iOS ne
+   declenche pas toujours afterprint — rien ne se verrait. */
+#zone-impression{display:none}
+@media print{
+  body>*:not(#zone-impression){display:none!important}
+  #zone-impression{display:block!important}
+  html,body{background:#fff!important;height:auto!important;overflow:visible!important}
+}
 
 
 /* ---------------- contrôles ---------------- */
@@ -1581,7 +1592,8 @@ input[type=number],input[type=date],input[type=time]{font-family:var(--mono)}
   <div class="docbody"><iframe id="doc-cadre" title="Document"></iframe></div>
   <div class="sfoot docfoot">
     <button class="big" id="doc-retour">Retour</button>
-    <button class="big primary" id="doc-imprimer">Imprimer ou envoyer</button>
+    <button class="big" id="doc-imprimer">Imprimer</button>
+    <button class="big primary" id="doc-envoyer">Envoyer</button>
   </div>
 </div>
 
@@ -1645,7 +1657,7 @@ input[type=number],input[type=date],input[type=time]{font-family:var(--mono)}
     <!-- Un arbre est la : dans quel etat ? -->
     <div class="rvtrois">
       <button class="rvpetit rvd" data-e="d"><b>Dépérissant</b><span>houppier clair</span></button>
-      <button class="rvpetit rvc" data-e="c"><b>À recéper</b><span>vivant, mal conformé</span></button>
+      <button class="rvpetit rvc" data-e="c"><b>Recépage</b><span>vivant, mal conformé</span></button>
       <button class="rvpetit rvm" data-e="m"><b>Mort</b><span>sur pied</span></button>
     </div>
     <!-- Aucun arbre ici : pourquoi ? -->
@@ -3388,7 +3400,7 @@ const ETATS_PLACE=[
      terrain les deux etats appellent des gestes opposes (on recepe le
      premier, on surveille le second). Le plan le dessine en plus en
      carre, pour que la distinction tienne sans la couleur. */
-  {k:'c',n:'À recéper',   c:'#7B68B5', d:'vivant mais mal conformé — à couper au ras'},
+  {k:'c',n:'Recépage',    c:'#7B68B5', d:'vivant mais mal conformé — à couper au ras'},
   {k:'m',n:'Mort',        c:'#C0392B', d:'mort sur pied — à abattre avant de replanter'},
   {k:'a',n:'Absent',      c:'#5A6B63', d:'emplacement vide — replantable tel quel'},
   /* Une parcelle n'est pas un rectangle. La grille, si : ses coins
@@ -8745,10 +8757,11 @@ function ouvrirDocumentFiche(f,surPlace){
   '<div class="noimp"><button class="sec" onclick="window.close()">Fermer</button>'+
     '<button onclick="window.print()">Imprimer ou enregistrer en PDF</button></div>'+
   '</body></html>';
-  if(surPlace){ document.open(); document.write(doc); document.close(); return }
-  const w=window.open('','_blank');
-  if(!w){toast('Autorisez les fen\u00eatres');return}
-  w.document.open(); w.document.write(doc); w.document.close();
+  /* Comme les documents de parcelle : la feuille de l'application,
+     d'ou l'on imprime et d'ou l'on envoie. window.open est refuse
+     dans une application installee, et le document ne s'ouvrait
+     alors nulle part. */
+  rendreDoc(doc,surPlace);
 }
 
 /* ===============================================================
@@ -9590,7 +9603,7 @@ function blocChiffres(p,an){
   const pct=n=>an.releves?vir(n/an.releves*100,1)+' %':'—';
   const li=[
     ['Vivants',            an.vivant,      pct(an.vivant)],
-    ['dont à recéper',     an.recepage,    pct(an.recepage)],
+    ['dont recépage',       an.recepage,    pct(an.recepage)],
     ['Dépérissants',       an.deperissant, pct(an.deperissant)],
     ['Morts sur pied',     an.mort,        pct(an.mort)],
     ['Emplacements vides', an.absent,      pct(an.absent)]
@@ -9762,7 +9775,7 @@ function docPlanSeul(p,rel,surPlace){
     ['Emplacements plantés', an.plantes, ''],
     ['Vivants',              an.vivant,  'vert'],
     ['Morts',                an.mort,    'rouge'],
-    ['À recéper',            an.recepage,'ambre']
+    ['Recépage',              an.recepage,'ambre']
   ].concat(an.deperissant?[['Dépérissants',an.deperissant,'ambre']]:[]);
   const doc='<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'+
   '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">'+
@@ -9831,7 +9844,7 @@ function docReplantation(p,rel,surPlace){
   /* Les recepages, et la raison pour laquelle ils ne se commandent PAS. */
   (an.recepage
     ? '<div class="enc"><b>'+an.recepage+' arbre'+(an.recepage>1?'s':'')+
-      ' à recéper — à ne pas commander</b>'+
+      ' en recépage — à ne pas commander</b>'+
       (an.recepage>1?'Ces arbres sont vivants':'Cet arbre est vivant')+
       ' mais mal conformé'+(an.recepage>1?'s':'')+' : fourchu'+(an.recepage>1?'s':'')+
       ', couché'+(an.recepage>1?'s':'')+' ou cassé'+(an.recepage>1?'s':'')+'. '+
@@ -10027,7 +10040,7 @@ function docElagage(p,rel,surPlace){
     '<div class="kc"><b>'+p.nbLignes+'</b><span>Lignes</span></div>'+
     '<div class="kc"><b>'+vir(surf,2)+'</b><span>Hectares</span></div>'+
     (an&&an.recepage?'<div class="kc"><b>'+an.recepage+'</b>'+
-      '<span>À recéper</span></div>':'')+
+      '<span>Recépage</span></div>':'')+
     (dernier?'<div class="kc"><b>'+(dernier.haut?dernier.haut+' m':'—')+
       '</b><span>Hauteur déjà faite</span></div>':'')+
   '</div>'+
@@ -10059,7 +10072,7 @@ function docElagage(p,rel,surPlace){
     'élaguer. '+(tropTot?'Les ':'Le chantier porte sur les ')+aFaire+
     ' arbres vivants'+(tropTot?' ne sont pas encore élagables.':'.')+
     (an&&an.recepage
-      ? ' Les '+an.recepage+' carrés violets sont des arbres à recéper : on les '+
+      ? ' Les '+an.recepage+' carrés violets sont des arbres en recépage : on les '+
         'coupe au ras, on ne les élague pas. Leurs positions : '+
         plagesEtat(p,rel.etats,'c').map(function(x){
           return 'ligne '+(x.i+1)+', arbre'+(x.n>1?'s':'')+' '+plagesTexte(x.plages);
@@ -10142,7 +10155,7 @@ function docEtatParcelle(p,rel,surPlace){
   '<div class="kchiffres">'+
     [['Vivants',an.vivant,true],
      ['Dépérissants',an.deperissant,an.deperissant>0],
-     ['À recéper',an.recepage,an.recepage>0],
+     ['Recépage',an.recepage,an.recepage>0],
      ['Morts sur pied',an.mort,true],
      ['Vides',an.absent,an.absent>0],
      ['Tiges/ha',an.densiteActuelle,an.densiteActuelle>0],
@@ -10208,11 +10221,16 @@ function rendreDoc(doc,surPlace){
   const ti=$('#doc-titre'); if(ti)ti.textContent=docOuvert.titre;
   const su=$('#doc-sub');   if(su)su.textContent=docOuvert.sous||'Prêt à imprimer ou à envoyer';
   const c=$('#doc-cadre');
-  if(!c){ /* repli : pas de cadre dans cette version du document */
-    const w=window.open('','_blank');
-    if(!w){toast('Autorisez les fenêtres');return}
-    w.document.open(); w.document.write(doc); w.document.close(); return;
-  }
+  /* Sans cadre, on n'ouvre pas une fenetre : une application
+     installee la refuse, et l'ancien message « Autorisez les
+     fenêtres » envoyait l'utilisateur régler quelque chose qui
+     n'aurait rien changé. */
+  if(!c){ toast('Affichage du document indisponible'); return }
+  /* Les boutons imprimes DANS le document — « Fermer », « Imprimer »
+     — ne valent que pour la page autonome. Dans le cadre ils ne
+     peuvent rien faire, et la feuille porte deja les vrais : on les
+     retire plutot que d'offrir deux boutons dont l'un est mort. */
+  doc=doc.replace(/<div class="noimp">[\s\S]*?<\/div>/g,'');
   /* srcdoc plutot que document.write dans le cadre : le document garde
      ses propres styles et ne peut rien casser dans l'application. */
   c.setAttribute('srcdoc',doc);
@@ -10224,21 +10242,134 @@ function rendreDoc(doc,surPlace){
     .filter(x=>x!=='#sh-doc'))[0]||null;
   openSheet('#sh-doc');
 }
-/* Imprimer le CADRE, et non l'application qui l'entoure. Sur iPhone,
-   la feuille d'impression offre « Enregistrer au format PDF », puis le
-   partage : c'est le chemin pour envoyer au pepinieriste. */
+/* Imprimer et envoyer un document.
+
+   L'ancienne version appelait print() sur le cadre. WebKit ne
+   l'implemente pas pour un iframe : l'appel ne fait rien ET ne leve
+   rien, donc le « return » partait et aucun recours ne s'executait.
+   Le bouton restait muet sur iPhone. Le recours lui-meme n'aurait
+   rien valu : window.open est refuse dans une application installee.
+
+   On n'imprime pas davantage le cadre depuis la page qui le porte :
+   un iframe ne se pagine pas a l'impression, un document de quatre
+   pages sortirait tronque a la premiere.
+
+   On injecte donc le document dans la page elle-meme, le temps de
+   l'impression, en donnant une portee a sa feuille de style pour
+   qu'il ne repeigne pas l'application au passage. */
+function morceauDoc(h,ouvre,ferme){
+  const i=String(h||'').indexOf(ouvre);
+  if(i<0)return '';
+  const j=h.indexOf(ferme,i+ouvre.length);
+  return j<0?'':h.slice(i+ouvre.length,j);
+}
+/* Donner une portee a une feuille de style. On passe par le moteur du
+   navigateur plutot que par une expression reguliere : lui seul sait
+   decouper des selecteurs et des blocs @media sans se tromper. Les
+   regles @page sont gardees telles quelles — elles decrivent la page
+   imprimee, c'est-a-dire exactement ce qu'on veut. */
+function cssPortee(css,prefixe){
+  if(!css)return '';
+  const el=document.createElement('style');
+  el.textContent=css;
+  document.head.appendChild(el);
+  let out='';
+  try{ out=reglesPortee(el.sheet.cssRules,prefixe) }catch(e){ out='' }
+  el.remove();
+  return out;
+}
+function reglesPortee(regles,prefixe){
+  let s='';
+  for(let i=0;i<regles.length;i++){
+    const r=regles[i];
+    if(r.type===1){
+      const sel=String(r.selectorText||'').split(',').map(function(x){
+        const t=x.trim();
+        if(!t)return '';
+        /* Ce qui visait la page entiere vise desormais la zone. */
+        return (t==='body'||t==='html'||t===':root')?prefixe:prefixe+' '+t;
+      }).filter(Boolean).join(',');
+      if(sel)s+=sel+'{'+r.style.cssText+'}';
+    }else if(r.type===4){
+      s+='@media '+r.conditionText+'{'+reglesPortee(r.cssRules,prefixe)+'}';
+    }else if(r.type===12){
+      s+='@supports '+r.conditionText+'{'+reglesPortee(r.cssRules,prefixe)+'}';
+    }else if(r.type===6){
+      s+=r.cssText;
+    }
+  }
+  return s;
+}
 function imprimerDoc(){
-  const c=$('#doc-cadre');
-  try{
-    if(c&&c.contentWindow){ c.contentWindow.focus(); c.contentWindow.print(); return }
-  }catch(e){}
-  /* Un cadre qu'on ne peut pas imprimer directement : on ouvre le
-     document dans une fenetre, ou l'impression marchera. */
   if(!docOuvert){toast('Aucun document ouvert');return}
-  const w=window.open('','_blank');
-  if(!w){toast('Impression impossible depuis cette fenêtre');return}
-  w.document.open(); w.document.write(docOuvert.html); w.document.close();
-  setTimeout(function(){try{w.print()}catch(e){}},600);
+  const corps=morceauDoc(docOuvert.html,'<body>','</body>');
+  if(!corps){toast('Document illisible');return}
+  nettoyerZoneImpression();
+  const st=document.createElement('style');
+  st.id='style-impression';
+  st.textContent=cssPortee(morceauDoc(docOuvert.html,'<style>','<\/style>'),
+                           '#zone-impression');
+  const z=document.createElement('div');
+  z.id='zone-impression';
+  z.innerHTML=corps;
+  document.body.appendChild(st);
+  document.body.appendChild(z);
+  const fin=function(){
+    window.removeEventListener('afterprint',fin);
+    nettoyerZoneImpression();
+  };
+  window.addEventListener('afterprint',fin);
+  /* iOS ne declenche pas toujours afterprint : sans ce filet, la zone
+     resterait indefiniment dans la page. Elle est invisible a
+     l'ecran, mais elle alourdirait chaque impression suivante. */
+  setTimeout(fin,120000);
+  setTimeout(function(){
+    try{ window.print() }
+    catch(e){ toast('Impression impossible sur cet appareil'); fin() }
+  },80);
+}
+function nettoyerZoneImpression(){
+  ['zone-impression','style-impression'].forEach(function(id){
+    const e=document.getElementById(id); if(e)e.remove();
+  });
+}
+/* Envoyer le document tel quel. Le partage de FICHIER est le seul
+   chemin qui marche dans une application installee : il ouvre la
+   feuille de partage du systeme, d'ou le document part par courriel
+   ou par message. Le document est autonome — styles, plan et cartes
+   sont dedans — donc il s'ouvre partout. */
+function nomFichierDoc(t){
+  return (String(t||'document')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'').toLowerCase()
+    || 'document');
+}
+async function envoyerDoc(){
+  if(!docOuvert){toast('Aucun document ouvert');return}
+  const nom=nomFichierDoc(docOuvert.titre)+'.html';
+  let f=null;
+  try{ f=new File([docOuvert.html],nom,{type:'text/html'}) }catch(e){}
+  try{
+    if(f&&navigator.canShare&&navigator.canShare({files:[f]})){
+      await navigator.share({files:[f],title:docOuvert.titre});
+      return;
+    }
+  }catch(e){
+    /* L'utilisateur a referme la feuille de partage : ce n'est pas un
+       echec, et lui proposer un telechargement par-dessus serait
+       insistant. */
+    if(e&&e.name==='AbortError')return;
+  }
+  /* Pas de partage de fichier ici : on enregistre, et l'utilisateur
+     joint le fichier lui-meme. */
+  try{
+    const u=URL.createObjectURL(new Blob([docOuvert.html],{type:'text/html'}));
+    const a=document.createElement('a');
+    a.href=u; a.download=nom;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){URL.revokeObjectURL(u)},4000);
+    toast('Document enregistr\u00e9 \u2014 joignez-le \u00e0 votre message');
+  }catch(e){ toast('Envoi impossible sur cet appareil') }
 }
 /* Branchement des trois boutons. */
 (function(){
@@ -10274,6 +10405,7 @@ function imprimerDoc(){
     else closeAll();
   };
   const i=$('#doc-imprimer'); if(i)i.onclick=imprimerDoc;
+  const e=$('#doc-envoyer');  if(e)e.onclick=envoyerDoc;
 })();
 
 /* ---------- lien de partage ---------- */
@@ -10920,7 +11052,7 @@ function renderParcelle(){
       (an.deperissant?'<div class="kpi"><div class="n">'+an.deperissant+'</div>'+
         '<div class="k">Dépérissants</div></div>':'')+
       (an.recepage?'<div class="kpi"><div class="n">'+an.recepage+'</div>'+
-        '<div class="k">À recéper</div></div>':'');
+        '<div class="k">Recépage</div></div>':'');
   }
 
   /* --- la fenetre de regarnis, qui decide du plan de replantation --- */
@@ -11892,10 +12024,10 @@ function ouvrirDocumentPlan(plan,surPlace){
     '<button onclick="window.print()">Imprimer ou enregistrer en PDF</button></div>'+
   '</body></html>';
 
-  if(surPlace){ document.open(); document.write(doc); document.close(); return }
-  const w=window.open('','_blank');
-  if(!w){toast('Autorisez les fen\u00eatres pour ouvrir le plan');return}
-  w.document.open(); w.document.write(doc); w.document.close();
+  /* Meme chemin que les autres documents : la feuille de
+     l'application. Une fenetre nouvelle est refusee des que
+     l'application est installee, et le plan ne s'ouvrait plus. */
+  rendreDoc(doc,surPlace);
 }
 
 /* ---------- demarrage ---------- */
