@@ -10224,7 +10224,7 @@ function rendreDoc(doc,surPlace){
   const su=$('#doc-sub');
   if(su)su.textContent=docOuvert.sous ||
     (peut?'Prêt à imprimer ou à envoyer'
-        :'Envoyez le lien : il s’imprime depuis le navigateur');
+        :'Envoyer joint le PDF et le lien');
   const c=$('#doc-cadre');
   /* Sans cadre, on n'ouvre pas une fenetre : une application
      installee la refuse, et l'ancien message « Autorisez les
@@ -10326,7 +10326,7 @@ function imprimerDoc(){
   if(!docOuvert){toast('Aucun document ouvert');return}
   if(!impressionPossible()){
     toast('iOS n\u2019autorise pas l\u2019impression depuis l\u2019app install\u00e9e \u2014 '+
-      'envoyez le lien, puis imprimez depuis le navigateur');
+      'utilisez Envoyer, qui joint le PDF');
     return;
   }
   const corps=morceauDoc(docOuvert.html,'<body>','</body>');
@@ -10439,6 +10439,133 @@ async function envoyerFichierDoc(){
   const e=$('#doc-envoyer');  if(e)e.onclick=envoyerDoc;
 })();
 
+/* ---------------------------------------------------------------
+   Fabriquer un PDF du document, dans le telephone.
+
+   iOS refuse l'impression a une application installee, mais rien
+   n'empeche de composer le PDF soi-meme. On rend le document dans une
+   page hors ecran, on le photographie, et on decoupe en feuilles A4.
+
+   Les deux bibliotheques sont chargees A LA DEMANDE : elles pesent
+   plus que la moitie de l'application, et la plupart des usages —
+   relever des arbres en foret — n'en ont jamais besoin. Sans reseau
+   elles ne viendront pas : on le dit plutot que d'echouer en silence.
+
+   La page utile d'un A4 a 14 et 13 mm de marge mesure 184 sur 269 mm,
+   soit 695 sur 1017 points a 96 par pouce. Ce sont ces nombres qui
+   commandent le decoupage.
+--------------------------------------------------------------- */
+const PDF_LARGE=695, PDF_HAUT=1017, MM_PAR_PT=25.4/96;
+const LIBS_PDF=[
+  'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'];
+/* Un script qui n'arrive jamais : sur une connexion faible, onerror
+   ne part pas toujours, et l'attente restait ouverte indefiniment —
+   l'utilisateur voyait « Preparation du PDF » sans fin. On renonce au
+   bout de quinze secondes, et l'envoi continue sans le PDF. */
+const DELAI_LIB=15000;
+function chargerScript(src){
+  return new Promise(function(ok,non){
+    const deja=document.querySelector('script[data-lib="'+src+'"]');
+    if(deja&&deja.dataset.pret==='1'){ok();return}
+    if(deja)deja.remove();
+    const s=document.createElement('script');
+    s.src=src; s.async=true; s.setAttribute('data-lib',src);
+    let fini=false;
+    const minuteur=setTimeout(function(){
+      if(fini)return; fini=true;
+      non(new Error('d\u00e9lai d\u00e9pass\u00e9'));
+    },DELAI_LIB);
+    s.onload=function(){
+      if(fini)return; fini=true; clearTimeout(minuteur);
+      s.dataset.pret='1'; ok();
+    };
+    s.onerror=function(){
+      if(fini)return; fini=true; clearTimeout(minuteur);
+      non(new Error('chargement impossible'));
+    };
+    document.head.appendChild(s);
+  });
+}
+async function libsPDF(){
+  for(const u of LIBS_PDF)await chargerScript(u);
+  const jsPDF=(window.jspdf&&window.jspdf.jsPDF)||window.jsPDF;
+  if(!window.html2canvas||!jsPDF)throw new Error('biblioth\u00e8ques absentes');
+  return jsPDF;
+}
+/* Ou couper les pages. On ne tranche pas a l'aveugle tous les 1017
+   points : on coupe AVANT un bloc qui ne tient plus, pour ne pas
+   casser un tableau en deux. Un bloc plus haut qu'une page est le
+   seul cas ou l'on tranche dedans — il n'y a pas d'autre choix. */
+function coupesPages(zone,hauteurPage){
+  const coupes=[0];
+  let haut=0;
+  const enfants=Array.prototype.slice.call(zone.children);
+  for(let i=0;i<enfants.length;i++){
+    const el=enfants[i];
+    const t=el.offsetTop, b=t+el.offsetHeight;
+    if(b-haut<=hauteurPage)continue;
+    if(t-haut>40){
+      /* Un titre reste seul en bas de page, sa suite passant sur la
+         suivante : on remonte la coupe avant le titre. Un lecteur qui
+         tourne la page ne doit pas avoir a revenir en arriere pour
+         savoir de quoi parle le tableau qu'il a sous les yeux. */
+      let c=t;
+      const pre=enfants[i-1];
+      if(pre&&/^H[1-6]$/.test(pre.tagName)&&pre.offsetTop-haut>40)
+        c=pre.offsetTop;
+      haut=c; coupes.push(haut);
+    }
+    while(b-haut>hauteurPage){ haut+=hauteurPage; coupes.push(haut) }
+  }
+  return coupes;
+}
+async function pdfDuDocument(){
+  if(!docOuvert)return null;
+  const corps=morceauDoc(docOuvert.html,'<body>','</body>');
+  if(!corps)return null;
+  const jsPDF=await libsPDF();
+  const st=document.createElement('style');
+  st.textContent=cssPortee(morceauDoc(docOuvert.html,'<style>','<\/style>'),
+                           '#zone-pdf');
+  const z=document.createElement('div');
+  z.id='zone-pdf';
+  z.innerHTML=corps;
+  /* Hors de l'ecran mais bel et bien mis en page : une zone cachee par
+     display:none n'a aucune dimension, et ne se photographie pas. */
+  z.setAttribute('style','position:fixed;left:-20000px;top:0;'+
+    'width:'+PDF_LARGE+'px;padding:0;margin:0;background:#fff;'+
+    'z-index:-1');
+  document.head.appendChild(st);
+  document.body.appendChild(z);
+  try{
+    const toile=await window.html2canvas(z,{scale:2,backgroundColor:'#ffffff',
+      useCORS:true,logging:false,windowWidth:PDF_LARGE});
+    const ech=toile.width/z.offsetWidth;
+    const coupes=coupesPages(z,PDF_HAUT);
+    const total=z.scrollHeight;
+    const pdf=new jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
+    for(let i=0;i<coupes.length;i++){
+      const y=coupes[i];
+      const h=Math.min(coupes[i+1]!=null?coupes[i+1]:total,total)-y;
+      if(h<=1)continue;
+      const page=document.createElement('canvas');
+      page.width=toile.width; page.height=Math.round(h*ech);
+      const cx=page.getContext('2d');
+      cx.fillStyle='#ffffff'; cx.fillRect(0,0,page.width,page.height);
+      cx.drawImage(toile,0,Math.round(y*ech),toile.width,page.height,
+                         0,0,toile.width,page.height);
+      if(i>0)pdf.addPage();
+      /* Qualite 0,92 : au-dessous, le texte fin bave ; au-dessus, le
+         fichier double de poids sans gain visible. */
+      pdf.addImage(page.toDataURL('image/jpeg',0.92),'JPEG',
+        13, 14, PDF_LARGE*MM_PAR_PT, h*MM_PAR_PT, undefined, 'FAST');
+    }
+    return new File([pdf.output('blob')],
+      nomFichierDoc(docOuvert.titre)+'.pdf',{type:'application/pdf'});
+  }finally{ z.remove(); st.remove() }
+}
+
 /* Envoyer un document a un tiers : un LIEN, et non un fichier.
 
    Sur iPhone, l'application installee ne peut pas produire de PDF :
@@ -10452,24 +10579,71 @@ async function envoyerFichierDoc(){
    l'application ne peut pas faire a sa place. */
 async function envoyerDoc(){
   if(!docOuvert){toast('Aucun document ouvert');return}
-  if(!sbPret()){ return envoyerFichierDoc() }
-  toast('Pr\u00e9paration du lien\u2026');
-  const jeton=jetonPlan();
+  const titre=docOuvert.titre, sous=docOuvert.sous;
+  /* Le PDF d'abord : c'est lui qui prend du temps, et c'est lui qui
+     peut manquer — sans reseau, les bibliotheques ne viennent pas. Un
+     echec ne doit pas emporter le lien, qui, lui, part toujours. */
+  let pdf=null;
   try{
-    const {error}=await sb.from('plan').insert({jeton:jeton,
-      equipe_id:ST.equipe.id, titre:docOuvert.titre,
-      donnees:{type:'doc', titre:docOuvert.titre, sous:docOuvert.sous,
-               html:docOuvert.html}});
-    if(error)throw error;
-  }catch(e){ toast('Lien non cr\u00e9\u00e9 : '+(e.message||'')); return }
-  lpTitre=docOuvert.titre+' \u2014 Aff\u00fbt';
-  lpTexte=docOuvert.titre+(docOuvert.sous?'\n'+docOuvert.sous:'')+
-    '\n\u00c0 ouvrir dans un navigateur : plan, chiffres et coordonn\u00e9es.';
-  const h=$('#lp-titre'); if(h)h.textContent='Lien du document';
-  $('#lp-lien').value=lienPlan(jeton);
-  $('#lp-sous').textContent=docOuvert.titre+' \u00b7 valable 90 jours';
-  $('#lp-apercu').textContent=lpTexte;
-  openSheet('#sh-lien');
+    toast('Pr\u00e9paration du PDF\u2026');
+    pdf=await pdfDuDocument();
+  }catch(e){ pdf=null }
+  /* Le lien ensuite. Les deux voyagent ensemble : le PDF se garde, se
+     classe et s'imprime ; le lien s'ouvre sur n'importe quel
+     telephone, sans piece jointe a telecharger. */
+  let lien='';
+  if(sbPret()){
+    const jeton=jetonPlan();
+    try{
+      const {error}=await sb.from('plan').insert({jeton:jeton,
+        equipe_id:ST.equipe.id, titre:titre,
+        donnees:{type:'doc', titre:titre, sous:sous, html:docOuvert.html}});
+      if(error)throw error;
+      lien=lienPlan(jeton);
+    }catch(e){ lien='' }
+  }
+  const texte=titre+(sous?'\n'+sous:'')+
+    (lien?'\n\n'+lien+'\n\u00c0 ouvrir dans un navigateur : plan, chiffres '+
+      'et coordonn\u00e9es. Le PDF est joint.':'');
+  /* La feuille de partage du systeme accepte un fichier ET du texte :
+     le courriel part donc avec le PDF en piece jointe et le lien dans
+     le corps, ce qui est exactement ce qu'on veut envoyer. */
+  try{
+    if(pdf&&navigator.canShare&&navigator.canShare({files:[pdf]})){
+      await navigator.share({files:[pdf],title:titre,text:texte});
+      return;
+    }
+    if(!pdf&&lien&&navigator.share){
+      await navigator.share({title:titre,text:texte});
+      return;
+    }
+  }catch(e){ if(e&&e.name==='AbortError')return }
+  /* Pas de feuille de partage : on enregistre le PDF, et l'on montre
+     le lien a copier. */
+  if(pdf)enregistrer(pdf,pdf.name);
+  if(lien){
+    const h=$('#lp-titre'); if(h)h.textContent='Lien du document';
+    lpTitre=titre+' \u2014 Aff\u00fbt'; lpTexte=texte;
+    $('#lp-lien').value=lien;
+    $('#lp-sous').textContent=titre+' \u00b7 valable 90 jours';
+    $('#lp-apercu').textContent=texte;
+    openSheet('#sh-lien');
+  }else if(pdf){
+    toast('PDF enregistr\u00e9 \u2014 joignez-le \u00e0 votre message');
+  }else{
+    /* Ni PDF ni lien : le dernier recours reste le fichier. */
+    return envoyerFichierDoc();
+  }
+}
+function enregistrer(blob,nom){
+  try{
+    const u=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=u; a.download=nom;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function(){URL.revokeObjectURL(u)},4000);
+    return true;
+  }catch(e){ return false }
 }
 /* ---------- lien de partage ---------- */
 function jetonPlan(){
