@@ -1142,7 +1142,7 @@ input[type=number],input[type=date],input[type=time]{font-family:var(--mono)}
 
 <div class="sheet short" id="sh-lien">
   <div class="grab"></div>
-  <div class="shead"><div style="flex:1"><h2>Lien du plan de coupe</h2>
+  <div class="shead"><div style="flex:1"><h2 id="lp-titre">Lien du plan de coupe</h2>
     <div class="sub" id="lp-sous">—</div></div>
     <button class="link" data-close="1">Fermer</button></div>
   <div class="sbody">
@@ -10219,7 +10219,12 @@ function rendreDoc(doc,surPlace){
   const i=t.indexOf('—');
   docOuvert={titre:(i>0?t.slice(0,i):t).trim(), sous:(i>0?t.slice(i+1):'').trim(), html:doc};
   const ti=$('#doc-titre'); if(ti)ti.textContent=docOuvert.titre;
-  const su=$('#doc-sub');   if(su)su.textContent=docOuvert.sous||'Prêt à imprimer ou à envoyer';
+  const peut=impressionPossible();
+  const bi=$('#doc-imprimer'); if(bi)bi.style.display=peut?'':'none';
+  const su=$('#doc-sub');
+  if(su)su.textContent=docOuvert.sous ||
+    (peut?'Prêt à imprimer ou à envoyer'
+        :'Envoyez le lien : il s’imprime depuis le navigateur');
   const c=$('#doc-cadre');
   /* Sans cadre, on n'ouvre pas une fenetre : une application
      installee la refuse, et l'ancien message « Autorisez les
@@ -10300,8 +10305,30 @@ function reglesPortee(regles,prefixe){
   }
   return s;
 }
+/* iOS n'autorise pas une application installee a declencher une
+   impression : window.print() n'y fait rien, sans erreur. Un bouton
+   muet est pire qu'un bouton absent — on le retire alors, et l'on dit
+   par ou passer. */
+function impressionPossible(){
+  let seul=false;
+  try{
+    seul = (window.navigator.standalone===true) ||
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  }catch(e){}
+  const pf=String(navigator.platform||'')+' '+String(navigator.userAgent||'');
+  /* Un iPad recent se presente comme un Mac : l'ecran tactile le
+     trahit. */
+  const ios=/iPad|iPhone|iPod/.test(pf) ||
+    (/Mac/.test(pf) && (navigator.maxTouchPoints||0) > 1);
+  return !(seul && ios);
+}
 function imprimerDoc(){
   if(!docOuvert){toast('Aucun document ouvert');return}
+  if(!impressionPossible()){
+    toast('iOS n\u2019autorise pas l\u2019impression depuis l\u2019app install\u00e9e \u2014 '+
+      'envoyez le lien, puis imprimez depuis le navigateur');
+    return;
+  }
   const corps=morceauDoc(docOuvert.html,'<body>','</body>');
   if(!corps){toast('Document illisible');return}
   nettoyerZoneImpression();
@@ -10344,7 +10371,11 @@ function nomFichierDoc(t){
     .replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'').toLowerCase()
     || 'document');
 }
-async function envoyerDoc(){
+/* Le repli, quand il n'y a pas d'equipe : partager le document comme
+   fichier. C'est le dernier recours, pas le chemin normal — un .html
+   arrive dans une messagerie comme une piece jointe qu'aucun telephone
+   n'affiche correctement, et Gmail se referme dessus. */
+async function envoyerFichierDoc(){
   if(!docOuvert){toast('Aucun document ouvert');return}
   const nom=nomFichierDoc(docOuvert.titre)+'.html';
   let f=null;
@@ -10408,6 +10439,38 @@ async function envoyerDoc(){
   const e=$('#doc-envoyer');  if(e)e.onclick=envoyerDoc;
 })();
 
+/* Envoyer un document a un tiers : un LIEN, et non un fichier.
+
+   Sur iPhone, l'application installee ne peut pas produire de PDF :
+   iOS refuse l'impression par programme a une application ajoutee a
+   l'ecran d'accueil, window.print() n'y fait rien. Et le partage de
+   fichier donne un .html que la messagerie ne sait pas montrer.
+
+   Un lien, lui, s'ouvre dans n'importe quel navigateur, sur
+   n'importe quel appareil, sans compte ni installation — et c'est de
+   LA que le destinataire imprime ou enregistre en PDF, ce que
+   l'application ne peut pas faire a sa place. */
+async function envoyerDoc(){
+  if(!docOuvert){toast('Aucun document ouvert');return}
+  if(!sbPret()){ return envoyerFichierDoc() }
+  toast('Pr\u00e9paration du lien\u2026');
+  const jeton=jetonPlan();
+  try{
+    const {error}=await sb.from('plan').insert({jeton:jeton,
+      equipe_id:ST.equipe.id, titre:docOuvert.titre,
+      donnees:{type:'doc', titre:docOuvert.titre, sous:docOuvert.sous,
+               html:docOuvert.html}});
+    if(error)throw error;
+  }catch(e){ toast('Lien non cr\u00e9\u00e9 : '+(e.message||'')); return }
+  lpTitre=docOuvert.titre+' \u2014 Aff\u00fbt';
+  lpTexte=docOuvert.titre+(docOuvert.sous?'\n'+docOuvert.sous:'')+
+    '\n\u00c0 ouvrir dans un navigateur : plan, chiffres et coordonn\u00e9es.';
+  const h=$('#lp-titre'); if(h)h.textContent='Lien du document';
+  $('#lp-lien').value=lienPlan(jeton);
+  $('#lp-sous').textContent=docOuvert.titre+' \u00b7 valable 90 jours';
+  $('#lp-apercu').textContent=lpTexte;
+  openSheet('#sh-lien');
+}
 /* ---------- lien de partage ---------- */
 function jetonPlan(){
   /* 20 caracteres sur un alphabet de 32 : plus de 10^30 combinaisons,
@@ -10441,6 +10504,7 @@ async function partagerFiche(id){
         f.nature==='Indice'?'\u2014 indice de pr\u00e9sence':'observ\u00e9'))+
     (f.terr?' \u00b7 '+f.terr:'')+
     '.\nPhoto, '+(f.arbre?'mesures':'d\u00e9tails')+' et rep\u00e8res GPS.';
+  const h1=$('#lp-titre'); if(h1)h1.textContent='Lien de la fiche';
   $('#lp-lien').value=lienPlan(jeton);
   $('#lp-sous').textContent=f.titre+' \u00b7 valable 90 jours';
   $('#lp-apercu').textContent=lpTexte;
@@ -10477,6 +10541,7 @@ async function partagerPlan(opt){
     ((nAb&&nEl)?', ':'')+
     (nEl?nEl+' arbre'+(nEl>1?'s':'')+' \u00e0 \u00e9laguer':'')+
     '.\nCarte, rep\u00e8res GPS et photos par arbre.';
+  const h2=$('#lp-titre'); if(h2)h2.textContent='Lien du '+lpTitre.toLowerCase();
   $('#lp-lien').value=lien;
   $('#lp-sous').textContent=lpTitre+' \u00b7 '+plan.arbres.length+' arbre'+
     (plan.arbres.length>1?'s':'')+' \u00b7 valable 90 jours';
