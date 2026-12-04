@@ -16,7 +16,7 @@ body{margin:0;background:#0F1815;color:#F4F3EA;min-height:100vh;
 .err h1{font-size:22px;margin:0 0 10px;letter-spacing:-.02em}
 .err p{color:#96AAA0;line-height:1.6;font-size:15px}
 </style></head>
-<body><div class="att" id="a">Chargement\u2026</div>
+<body><div class="att" id="a">Chargement…</div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script>
 
@@ -437,6 +437,23 @@ function ouvrirDocumentPlan(plan,surPlace){
 function erreur(t,d){
   document.body.innerHTML='<div class="err"><h1>'+t+'</h1><p>'+d+'</p></div>';
 }
+/* Remplacer la page par un document deja compose.
+   document.open() ne vide pas toujours ce qui est la : l'ancien
+   contenu resterait au-dessus et la page porterait deux <title>.
+   On remplace donc tete et corps a la main, puis on rejoue les
+   scripts — innerHTML n'execute pas ceux qu'il insere. */
+function afficherDocument(html){
+  const d=new DOMParser().parseFromString(html,'text/html');
+  document.head.innerHTML=d.head.innerHTML;
+  document.body.innerHTML=d.body.innerHTML;
+  document.body.className=d.body.className||'';
+  if(d.title)document.title=d.title;
+  d.body.querySelectorAll('script').forEach(function(vieux){
+    const s=document.createElement('script');
+    if(vieux.src)s.src=vieux.src; else s.textContent=vieux.textContent;
+    document.body.appendChild(s);
+  });
+}
 (async function(){
   const m=(location.hash||'').match(/[#&](?:plan=)?([a-z0-9]{16,})/i);
   if(!m)return erreur('Aucun document demand\u00e9',
@@ -449,6 +466,17 @@ function erreur(t,d){
     'Ce lien a expir\u00e9 ou n\u2019est plus valable. Les liens cessent de fonctionner '+
     'au bout de 90 jours. Demandez-en un nouveau.');
   const d=data.donnees;
+  /* Un document deja compose : l'application l'a construit en entier,
+     styles compris, et nous le remet tel quel. On ne le recompose pas
+     ici — ce serait deux mises en page a tenir d'accord, qui
+     divergeraient au premier changement.
+     C'est le chemin par lequel un plan de peupleraie arrive chez un
+     pepinieriste : l'application installee sur iPhone ne peut ni
+     imprimer ni produire un PDF, mais cette page-ci s'imprime depuis
+     n'importe quel navigateur. */
+  if(d&&d.type==='doc'&&typeof d.html==='string'){
+    afficherDocument(d.html); return;
+  }
   if(d&&d.type==='fiche')ouvrirDocumentFiche(d,true);
   else ouvrirDocumentPlan(d,true);
 })();
